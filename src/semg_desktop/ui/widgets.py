@@ -20,7 +20,7 @@ from PySide6.QtGui import (
     QPen,
     QRadialGradient,
 )
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QTableWidget, QVBoxLayout, QWidget
 
 from ..guard.model import MUSCLES, GuardSnapshot, risk_band
 from . import theme as T
@@ -44,6 +44,25 @@ def card(title: str = "", hint: str = "", parent=None) -> tuple[QFrame, QVBoxLay
             head.addWidget(h)
         lay.addLayout(head)
     return frame, lay
+
+
+class MacAddressTable(QTableWidget):
+    def __init__(self, mac_column: int, *args, parent=None) -> None:
+        super().__init__(*args, parent)
+        self._mac_column = mac_column
+        self.setColumnWidth(mac_column, 180)
+
+    def _ensure_mac_width(self) -> None:
+        if self.columnCount() > self._mac_column and self.columnWidth(self._mac_column) < 180:
+            self.setColumnWidth(self._mac_column, 180)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._ensure_mac_width()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._ensure_mac_width()
 
 
 class StatTile(QFrame):

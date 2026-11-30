@@ -140,6 +140,32 @@ def test_channel_map_is_stable_across_sessions(sim_file):
     assert rows == {k.split("@")[1]: v for k, v in mapping.items()}
 
 
+def test_channel_map_can_be_replaced_while_streaming(sim_file):
+    acq = Acquisition(ReplaySource(sim_file, pace=False), load_config(None))
+    acq.source.open()
+    drain(acq)
+    old = {r["key"]: r for r in acq.device_rows() if r["kind"] == "semg"}
+    first, second = sorted(old, key=lambda k: old[k]["index"])[:2]
+    mapping = acq.channel_map.as_dict()
+    mapping[first], mapping[second] = mapping[second], mapping[first]
+
+    acq.set_channel_map(mapping)
+
+    rows = {r["key"]: r for r in acq.device_rows() if r["kind"] == "semg"}
+    assert rows[first]["index"] == old[second]["index"]
+    assert rows[second]["index"] == old[first]["index"]
+    assert set(acq.emg_windows(acq.now())) == set(range(8))
+
+
+def test_channel_map_rejects_duplicate_channels():
+    mapping = ChannelMap()
+    with pytest.raises(ValueError, match="同一个通道"):
+        mapping.replace({"semg@aa": 0, "semg@bb": 0})
+    mapping.replace({"semg@aa": 0, "semg@bb": 1})
+    mapping.replace({"semg@cc": 1})
+    assert mapping.as_dict() == {"semg@cc": 1}
+
+
 def test_recording_and_replay_roundtrip(sim_file, tmp_path):
     cfg = load_config(None)
     acq = Acquisition(ReplaySource(sim_file, pace=False), cfg)

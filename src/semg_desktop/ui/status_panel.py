@@ -17,13 +17,13 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QSplitter,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from . import theme as T
+from .widgets import MacAddressTable
 
 DEVICE_COLUMNS = ["通道", "MAC", "类型", "槽位", "状态", "帧", "样本", "实测速率", "最后seq",
                   "drop", "丢帧缺口", "节点重启", "重锚", "缓冲样本", "距今ms"]
@@ -37,10 +37,12 @@ class StatusPanel(QWidget):
         super().__init__(parent)
         self.cfg = cfg
 
-        self.tbl = QTableWidget(0, len(DEVICE_COLUMNS))
+        self.tbl = MacAddressTable(1, 0, len(DEVICE_COLUMNS))
         self.tbl.setHorizontalHeaderLabels(DEVICE_COLUMNS)
         self.tbl.verticalHeader().setVisible(False)
         self.tbl.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.tbl.setColumnWidth(1, 180)
+        self.tbl.horizontalHeader().setSectionResizeMode(1, QHeaderView.Interactive)
         self.tbl.horizontalHeader().setStretchLastSection(True)
 
         self.lbl_source = QLabel("未连接")

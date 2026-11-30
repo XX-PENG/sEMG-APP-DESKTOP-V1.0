@@ -13,6 +13,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QApplication,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
@@ -26,7 +27,6 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSplitter,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -34,8 +34,9 @@ from PySide6.QtWidgets import (
 
 from .. import ota
 from ..config import Config
+from .widgets import MacAddressTable
 
-COLUMNS = ["升级", "类型", "通道", "MAC", "当前版本", "固件", "状态"]
+COLUMNS = ["升级", "类型", "通道", "MAC", "复制", "当前版本", "固件", "状态"]
 KIND_TITLES = {"semg": "EMG", "imu": "IMU"}
 BAD = QColor(255, 120, 120)
 WARN = QColor(255, 200, 110)
@@ -130,10 +131,14 @@ class OtaView(QWidget):
         self._by_index: dict[int, str] = {}
         self._desc_cache: dict[tuple, ota.AppDesc | None] = {}
 
-        self.tbl = QTableWidget(0, len(COLUMNS))
+        self.tbl = MacAddressTable(3, 0, len(COLUMNS))
         self.tbl.setHorizontalHeaderLabels(COLUMNS)
         self.tbl.verticalHeader().setVisible(False)
         self.tbl.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.tbl.setColumnWidth(3, 180)
+        self.tbl.horizontalHeader().setSectionResizeMode(3, QHeaderView.Interactive)
+        self.tbl.horizontalHeader().setSectionResizeMode(4, QHeaderView.Fixed)
+        self.tbl.setColumnWidth(4, 72)
         self.tbl.horizontalHeader().setStretchLastSection(True)
         self.tbl.itemChanged.connect(self._on_item_changed)
 
@@ -370,17 +375,28 @@ class OtaView(QWidget):
                 kind += " · 接收中"
             cells = [kind, row.label or "—", row.address or "未知",
                      row.version or "—", self._firmware_text(row), row.state]
-            for c, text in enumerate(cells, start=1):
+            for c, text in zip((1, 2, 3, 5, 6, 7), cells):
                 item = QTableWidgetItem(text)
+                item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
                 item.setToolTip(text)
-                if c == 4 and not row.version:
+                if c == 5 and not row.version:
                     item.setForeground(DIM)
-                if c == 5:
+                if c == 6:
                     item.setForeground(GOOD if Path(self.firmware_for(row)).is_file() else BAD
                                        if self.firmware_for(row) else WARN)
                 self.tbl.setItem(i, c, item)
+            copy_mac = QPushButton("复制")
+            copy_mac.setObjectName("CopyMacButton")
+            copy_mac.setEnabled(bool(row.address))
+            copy_mac.setToolTip("复制完整 MAC 地址" if row.address else "未知 MAC 地址")
+            copy_mac.clicked.connect(lambda _=False, address=row.address or "": self._copy_mac(address))
+            self.tbl.setCellWidget(i, 4, copy_mac)
         self.tbl.blockSignals(False)
         self._update_summary()
+
+    def _copy_mac(self, address: str) -> None:
+        QApplication.clipboard().setText(address)
+        self._on_log(f"已复制 MAC：{address}")
 
     def _firmware_text(self, row: OtaRow) -> str:
         path = self.firmware_for(row)
@@ -635,10 +651,11 @@ class OtaView(QWidget):
         i = self._index.get(row.suffix)
         if i is None:
             return
-        item = self.tbl.item(i, 4)
+        item = self.tbl.item(i, 5)
         if item is None:
             item = QTableWidgetItem()
-            self.tbl.setItem(i, 4, item)
+            self.tbl.setItem(i, 5, item)
+        item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
         item.setText(row.version or "—")
         item.setToolTip(row.version or "未知：节点空闲广播时点\"读取版本\"，或升级时自动读回")
         if row.version:
@@ -650,10 +667,11 @@ class OtaView(QWidget):
         i = self._index.get(row.suffix)
         if i is None:
             return
-        item = self.tbl.item(i, 6)
+        item = self.tbl.item(i, 7)
         if item is None:
             item = QTableWidgetItem()
-            self.tbl.setItem(i, 6, item)
+            self.tbl.setItem(i, 7, item)
+        item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
         item.setText(row.state)
         color = GOOD if row.state.startswith("完成") else BAD if row.state.startswith("失败") else \
             WARN if row.state != "空闲" else DIM

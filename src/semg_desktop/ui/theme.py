@@ -132,6 +132,9 @@ QPushButton {{
 QPushButton:hover {{ background: {C['overlay']}; border-color: {C['turf_deep']}; }}
 QPushButton:pressed {{ background: {C['turf_deep']}; }}
 QPushButton:disabled {{ color: {C['dim']}; background: {C['surface']}; border-color: {C['border_soft']}; }}
+QPushButton#CopyMacButton {{
+    padding: 2px 6px; min-height: 16px; font-size: 12px;
+}}
 QPushButton#Primary {{
     background: {C['turf']};
     color: #13201E; border: none; font-weight: 700;

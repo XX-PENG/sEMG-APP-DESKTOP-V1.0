@@ -84,10 +84,18 @@ class LinkStats:
 
 
 class ChannelMap:
-    """MAC 后缀 -> 显示通道位置。槽位号会随连接顺序变，MAC 不会，所以按 MAC 定位置。"""
+    """完整 MAC 设备键 -> 显示通道位置。槽位号会随连接顺序变，MAC 不会。"""
 
     def __init__(self, initial: dict[str, int] | None = None) -> None:
         self._map = dict(initial or {})
+
+    def replace(self, mapping: dict[str, int]) -> None:
+        values = list(mapping.values())
+        if any(not isinstance(v, int) or isinstance(v, bool) or v < 0 for v in values):
+            raise ValueError("通道号必须是非负整数")
+        if len(set(values)) != len(values):
+            raise ValueError("同一个通道不能绑定多个 MAC")
+        self._map = dict(mapping)
 
     def assign(self, key: str, max_channels: int) -> int | None:
         if key in self._map:
@@ -292,6 +300,13 @@ class Acquisition:
         return rec.close()
 
     # ── UI 接口 ─────────────────────────────────────────────────────────────
+
+    def set_channel_map(self, mapping: dict[str, int]) -> None:
+        with self.lock:
+            self.channel_map.replace(mapping)
+            for dev in self.devices.values():
+                if dev.info.kind == "semg":
+                    dev.index = self.channel_map.as_dict().get(dev.key)
 
     def now(self) -> float:
         with self.lock:

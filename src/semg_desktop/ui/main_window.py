@@ -39,6 +39,7 @@ from ..pipeline import Acquisition, ChannelMap
 from ..recorder import Recording, new_session_dir
 from ..sources import AthleteSimSource, SimulateSource, SourceError
 from . import theme as T
+from .channel_mapping_view import ChannelMappingView
 from .connect_dialog import ConnectDialog
 from .cues import CueAudio
 from .devices_view import DevicesView
@@ -142,6 +143,8 @@ class MainWindow(QMainWindow):
             self.tabs.addWidget(view)
         self.engineering = QTabWidget()
         self.engineering.setObjectName("EngineeringTabs")
+        self.channel_mapping = ChannelMappingView(self.cfg)
+        self.engineering.addTab(self.channel_mapping, "通道与 MAC")
         self.engineering.addTab(self.devices.status, "链路与解析")
         self.engineering.addTab(self.devices.debug, "原始信号与统计")
         self.ota = OtaView(self.cfg)
@@ -160,6 +163,7 @@ class MainWindow(QMainWindow):
         self.live.panel.changed.connect(self._thresholds_changed)
         self.devices.sensor_map.assignment_changed.connect(self._save_muscle_map)
         self.devices.sensor_map.worn_side_changed.connect(self._imu_side_changed)
+        self.channel_mapping.mapping_applied.connect(self._apply_channel_map)
         self.emg.region_selected.connect(self.analysis.set_selection)
 
         self.lbl_status = QLabel("未连接")
@@ -443,8 +447,29 @@ class MainWindow(QMainWindow):
         return ChannelMap({k: v for k, v in self.cfg.channel_map.items()
                            if v < self.cfg.semg.channel_count})
 
+    def _apply_channel_map(self, mapping: dict[str, int]) -> None:
+        simulated = self.acq is not None and self.acq.source.name in ("simulate", "athlete")
+        if simulated:
+            QMessageBox.information(self, "模拟源", "信号模拟不会写入真实传感器映射，请连接网关后调整。")
+            self.channel_mapping.reload_mapping()
+            return
+        try:
+            if self.acq is not None:
+                self.acq.set_channel_map(mapping)
+            self.cfg.channel_map = dict(mapping)
+            self.channel_map = ChannelMap(mapping)
+            if self.config_path:
+                save_channel_map(self.config_path, mapping)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "映射未应用", str(exc))
+            self.channel_mapping.reload_mapping()
+            return
+        self.channel_mapping.set_mapping(mapping)
+        self.lbl_status.setText(f"通道映射已应用 · {len(mapping)} 个 MAC")
+
     def connect_source(self, source) -> None:
         self.channel_map = self._channel_map_for(source)
+        self.channel_mapping.set_mapping(self.channel_map.as_dict())
         acq = Acquisition(source, self.cfg, self.channel_map)
         try:
             acq.start()
@@ -659,6 +684,8 @@ class MainWindow(QMainWindow):
             inner = self.engineering.currentWidget()
             if inner is self.status:
                 self.status.update_data(st, self.acq.device_rows(), self.acq.status_log())
+            elif inner is self.channel_mapping:
+                self.channel_mapping.update_data(self.acq.device_rows())
             elif inner is self.devices.debug:
                 inner = inner.currentWidget()
                 if inner is self.emg:

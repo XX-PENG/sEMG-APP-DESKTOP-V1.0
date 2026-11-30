@@ -6,7 +6,7 @@ import pytest
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QRadioButton  # noqa: E402
+from PySide6.QtWidgets import QApplication, QMessageBox, QRadioButton  # noqa: E402
 
 from semg_desktop.sources import (  # noqa: E402
     AthleteSimSource,
@@ -158,6 +158,113 @@ def test_main_window_receives_simulated_stream(qapp):
     assert win.analysis.tbl.item(0, 1).text() != "—"
     win.close()
     assert win.acq is None
+
+
+def test_mac_fields_have_readable_widths(qapp, cfg):
+    from PySide6.QtGui import QFontMetrics
+
+    from semg_desktop.guard.model import Thresholds
+    from semg_desktop.ui.channel_mapping_view import ChannelMappingView
+    from semg_desktop.ui.devices_view import DevicesView
+    from semg_desktop.ui.ota_view import OtaView
+
+    mapping = ChannelMappingView(cfg)
+    mac = "7C:DF:A1:A4:CF:01"
+    mapping.set_mapping({"semg@7cdfa1a4cf01": 0})
+    mapping.resize(1100, 700)
+    mapping.show()
+    qapp.processEvents()
+    editor = mapping._editors[0]
+    assert editor.minimumSize().width() >= 220
+    assert editor.height() >= 32
+    assert mapping.tbl.rowHeight(0) >= 44
+    assert QFontMetrics(editor.font()).horizontalAdvance(mac) <= editor.width() - 24
+    mapping.close()
+
+    devices = DevicesView(cfg, Thresholds())
+    ota = OtaView(cfg)
+    status = StatusPanel(cfg)
+    _KEEP.extend([mapping, devices, ota, status])
+    for view in (devices, ota, status):
+        view.resize(1000, 600)
+        view.show()
+        qapp.processEvents()
+    assert devices.tbl.columnWidth(2) >= 180
+    assert status.tbl.columnWidth(1) >= 180
+    assert ota.tbl.columnWidth(3) >= 180
+
+    ota.set_devices([{"kind": "semg", "mac": mac, "full_mac": mac, "label": "CH1"}])
+    qapp.processEvents()
+    mac_rect = ota.tbl.visualItemRect(ota.tbl.item(0, 3))
+    copy_button = ota.tbl.cellWidget(0, 4)
+    copy_rect = copy_button.geometry()
+    assert QFontMetrics(ota.tbl.font()).horizontalAdvance(mac) <= mac_rect.width() - 20
+    assert copy_button.isVisible()
+    assert copy_button.width() >= copy_button.minimumSizeHint().width()
+    assert copy_button.height() >= copy_button.minimumSizeHint().height()
+    assert copy_rect.left() >= mac_rect.right()
+    assert copy_rect.right() <= ota.tbl.columnViewportPosition(5)
+    assert copy_rect.top() >= mac_rect.top()
+    assert copy_rect.bottom() <= mac_rect.bottom()
+
+    devices.resize(700, 500)
+    qapp.processEvents()
+    assert devices.tbl.columnWidth(2) >= 180
+    for view in (mapping, devices, ota, status):
+        view.close()
+
+
+def test_channel_mapping_edits_apply_live_and_persist(qapp, tmp_path, monkeypatch):
+    import json
+
+    from semg_desktop.sources import ReplaySource
+
+    cfg_file = tmp_path / "mapping.json"
+    log = tmp_path / "source.log"
+    log.write_bytes(SimulateSource().render(30))
+    source = ReplaySource(log, pace=False)
+    win = MainWindow(config_path=str(cfg_file), source=source)
+    _KEEP.append(win)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: None)
+    _pump(qapp, win, 0.5)
+    win._select_nav("engineering")
+    win.engineering.setCurrentWidget(win.channel_mapping)
+    win.refresh()
+    qapp.processEvents()
+    first = win.channel_mapping._editors[0].text()
+    second = win.channel_mapping._editors[1].text()
+    assert first and second
+    win.channel_mapping._editors[0].setText(second)
+    win.channel_mapping._editors[1].setText(first)
+    win.channel_mapping.apply_mapping()
+    rows = {r["mac"]: r["index"] for r in win.acq.device_rows() if r["kind"] == "semg"}
+    assert rows[second] == 0 and rows[first] == 1
+    saved = json.loads(cfg_file.read_text(encoding="utf-8"))["channel_map"]
+    assert saved["semg@" + second.replace(":", "").lower()] == 0
+    assert len(saved) == 8
+
+    win.channel_mapping._editors[0].setText("not-a-mac")
+    win.channel_mapping.apply_mapping()
+    assert win.channel_mapping._editors[0].text() == "not-a-mac"
+    win.channel_mapping.reload_mapping()
+    assert win.channel_mapping._editors[0].text() == second
+    win.disconnect_source()
+    win.close()
+
+
+def test_simulated_source_cannot_change_real_mapping(qapp, tmp_path, monkeypatch):
+    import json
+
+    cfg_file = tmp_path / "c.json"
+    cfg_file.write_text(json.dumps({"channel_map": {"semg@aabbccddeeff": 0}}), encoding="utf-8")
+    win = MainWindow(config_path=str(cfg_file), source=SimulateSource())
+    _KEEP.append(win)
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: None)
+    win._apply_channel_map({"semg@112233445566": 0})
+    assert win.cfg.channel_map == {"semg@aabbccddeeff": 0}
+    assert json.loads(cfg_file.read_text(encoding="utf-8"))["channel_map"] == {
+        "semg@aabbccddeeff": 0}
+    win.close()
 
 
 def test_ota_sim_rows_cleared_on_disconnect(qapp):

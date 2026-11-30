@@ -934,6 +934,40 @@ def test_ota_view_lists_gateway_nodes_and_firmware_defaults(qapp, cfg, tmp_path)
     _KEEP.append(view)
 
 
+def test_ota_view_display_cells_are_readonly_and_mac_can_be_copied(qapp, cfg):
+    from PySide6.QtWidgets import QApplication, QPushButton
+
+    from semg_desktop.ui.ota_view import OtaRow, OtaView
+
+    address = "AA:BB:CC:A4:CF:01"
+    view = OtaView(cfg)
+    view.set_devices([{"kind": "semg", "mac": address, "full_mac": address, "label": "CH1"}])
+    row = view._index["A4:CF:01"]
+
+    assert view.tbl.item(row, 0).flags() & Qt.ItemIsUserCheckable
+    for column in (1, 2, 3, 5, 6, 7):
+        assert not view.tbl.item(row, column).flags() & Qt.ItemIsEditable
+
+    assert view.tbl.cellWidget(row, 3) is None
+    assert view.tbl.item(row, 3).text() == address
+    copy_button = view.tbl.cellWidget(row, 4)
+    assert isinstance(copy_button, QPushButton)
+    assert copy_button.isEnabled()
+
+    QApplication.clipboard().setText("old")
+    copy_button.click()
+    assert QApplication.clipboard().text() == address
+    assert f"已复制 MAC：{address}" in view.log.toPlainText()
+
+    view.rows["DE:AD:BE"] = OtaRow(suffix="DE:AD:BE")
+    view._rebuild()
+    unknown = view.tbl.cellWidget(view._index["DE:AD:BE"], 4)
+    assert not unknown.isEnabled()
+    assert view.tbl.item(view._index["DE:AD:BE"], 3).text() == "未知"
+    view.close()
+    _KEEP.append(view)
+
+
 def test_ota_view_merges_scan_into_same_row(qapp, cfg):
     from semg_desktop import ota as ota_mod
     from semg_desktop.ui.ota_view import OtaView
@@ -992,9 +1026,9 @@ def test_ota_view_threaded_scan_and_upgrade(qapp, cfg, tmp_path, monkeypatch):
     view.start_upgrade()
     _drain(qapp, view)
     assert view.rows["A4:CF:01"].state == "完成"
-    assert view.tbl.item(view._index["A4:CF:01"], 6).text() == "完成"
+    assert view.tbl.item(view._index["A4:CF:01"], 7).text() == "完成"
     assert view.rows["A4:CF:01"].version == "1.0.1"
-    assert view.tbl.item(view._index["A4:CF:01"], 4).text() == "1.0.1"
+    assert view.tbl.item(view._index["A4:CF:01"], 5).text() == "1.0.1"
     assert view.bar.value() == 50  # 1024/2048
     view.close()
     _KEEP.append(view)
@@ -1019,7 +1053,7 @@ def test_ota_view_read_versions_button(qapp, cfg, monkeypatch):
     view = OtaView(cfg)
     view.set_devices([{"kind": "semg", "mac": "AA:BB:CC:A4:CF:01",
                        "full_mac": "AA:BB:CC:A4:CF:01", "label": "CH1"}])
-    assert view.tbl.item(view._index["A4:CF:01"], 4).text() == "—"
+    assert view.tbl.item(view._index["A4:CF:01"], 5).text() == "—"
     monkeypatch.setattr(ota, "scan_adverts",
                         lambda timeout=8.0: [ota.Advert(name="EMG-AABBCCA4CF01",
                                                          address="AA:BB:CC:A4:CF:01")])
@@ -1033,7 +1067,7 @@ def test_ota_view_read_versions_button(qapp, cfg, monkeypatch):
     view.start_read_versions()
     _drain(qapp, view)
     assert view.rows["A4:CF:01"].version == "1.0.1"
-    assert view.tbl.item(view._index["A4:CF:01"], 4).text() == "1.0.1"
+    assert view.tbl.item(view._index["A4:CF:01"], 5).text() == "1.0.1"
     assert view.tbl.isEnabled()
     view.close()
     _KEEP.append(view)

@@ -33,7 +33,7 @@ from ..guard.model import (
     set_muscle_assignment,
 )
 from . import theme as T
-from .widgets import _leg_paths, card
+from .widgets import MacAddressTable, _leg_paths, card
 from .analysis_view import AnalysisView
 from .emg_view import EmgView
 from .imu_view import ImuView
@@ -556,10 +556,12 @@ class DevicesView(QWidget):
         hbox.addWidget(f_side)
         pv.addLayout(hbox, 7)
         f_tbl, l_tbl = card("设备与通道", "离线设备请检查电源或连接")
-        self.tbl = QTableWidget(0, len(MAP_COLS))
+        self.tbl = MacAddressTable(2, 0, len(MAP_COLS))
         self.tbl.setHorizontalHeaderLabels(MAP_COLS)
         self.tbl.verticalHeader().setVisible(False)
         self.tbl.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.tbl.setColumnWidth(2, 180)
+        self.tbl.horizontalHeader().setSectionResizeMode(2, QHeaderView.Interactive)
         self.tbl.horizontalHeader().setStretchLastSection(True)
         self.tbl.setAlternatingRowColors(True)
         self.tbl.setEditTriggers(QTableWidget.NoEditTriggers)
