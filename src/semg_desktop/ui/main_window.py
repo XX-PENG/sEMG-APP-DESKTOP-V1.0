@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..config import Config, load_config, save_channel_map, save_muscle_map
+from ..config import Config, load_config, save_channel_map, save_imu_mac, save_muscle_map
 from ..guard.engine import GuardEngine, cue_for
 from ..guard.model import DRILLS, DRILL_BY_ID, Thresholds, muscle_assignment, set_muscle_assignment
 from ..guard.roster import Roster
@@ -39,7 +39,7 @@ from ..pipeline import Acquisition, ChannelMap
 from ..recorder import Recording, new_session_dir
 from ..sources import AthleteSimSource, SimulateSource, SourceError
 from . import theme as T
-from .channel_mapping_view import ChannelMappingView
+from .channel_mapping_view import ChannelMappingView, key_to_mac
 from .connect_dialog import ConnectDialog
 from .cues import CueAudio
 from .devices_view import DevicesView
@@ -447,7 +447,8 @@ class MainWindow(QMainWindow):
         return ChannelMap({k: v for k, v in self.cfg.channel_map.items()
                            if v < self.cfg.semg.channel_count})
 
-    def _apply_channel_map(self, mapping: dict[str, int]) -> None:
+    def _apply_channel_map(self, mapping: dict[str, int], imu_mac: str | None = None) -> None:
+        imu_mac = self.cfg.imu_mac if imu_mac is None else imu_mac
         simulated = self.acq is not None and self.acq.source.name in ("simulate", "athlete")
         if simulated:
             QMessageBox.information(self, "模拟源", "信号模拟不会写入真实传感器映射，请连接网关后调整。")
@@ -456,20 +457,24 @@ class MainWindow(QMainWindow):
         try:
             if self.acq is not None:
                 self.acq.set_channel_map(mapping)
+                self.acq.set_imu_mac(imu_mac)
             self.cfg.channel_map = dict(mapping)
+            self.cfg.imu_mac = imu_mac
             self.channel_map = ChannelMap(mapping)
             if self.config_path:
                 save_channel_map(self.config_path, mapping)
+                save_imu_mac(self.config_path, imu_mac)
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, "映射未应用", str(exc))
             self.channel_mapping.reload_mapping()
             return
-        self.channel_mapping.set_mapping(mapping)
-        self.lbl_status.setText(f"通道映射已应用 · {len(mapping)} 个 MAC")
+        self.channel_mapping.set_mapping(mapping, imu_mac)
+        self.lbl_status.setText(f"设备映射已应用 · {len(mapping)} 路 sEMG"
+                                + (f" + IMU {key_to_mac(imu_mac)}" if imu_mac else " + IMU 自动选择"))
 
     def connect_source(self, source) -> None:
         self.channel_map = self._channel_map_for(source)
-        self.channel_mapping.set_mapping(self.channel_map.as_dict())
+        self.channel_mapping.set_mapping(self.channel_map.as_dict(), self.cfg.imu_mac)
         acq = Acquisition(source, self.cfg, self.channel_map)
         try:
             acq.start()

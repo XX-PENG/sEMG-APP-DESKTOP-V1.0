@@ -336,35 +336,44 @@ class Acquisition:
                 out[dev.index] = dev.env_ring.window(t_from, t_to)
         return out
 
+    def set_imu_mac(self, imu_mac: str) -> None:
+        with self.lock:
+            self.cfg.imu_mac = imu_mac
+
+    def _selected_imu(self) -> DeviceState | None:
+        if self.cfg.imu_mac:
+            return self.devices.get(self.cfg.imu_mac)
+        return next((dev for dev in self.devices.values() if dev.info.kind == "imu"), None)
+
     def imu_window(self, span: float, offset: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
         t_to = self.now() - offset
         with self.lock:
-            for dev in self.devices.values():
-                if dev.info.kind == "imu":
-                    return dev.ring.window(t_to - span, t_to)
+            dev = self._selected_imu()
+            if dev is not None:
+                return dev.ring.window(t_to - span, t_to)
         return np.empty(0), np.empty((0, IMU_FIELDS), dtype=np.float32)
 
     def imu_since(self, t_from: float) -> tuple[np.ndarray, np.ndarray]:
         """取 t_from 之后的 IMU 样本，供步态状态机增量消费（不重复处理已看过的样本）。"""
         with self.lock:
-            for dev in self.devices.values():
-                if dev.info.kind == "imu":
-                    return dev.ring.window(t_from, None)
+            dev = self._selected_imu()
+            if dev is not None:
+                return dev.ring.window(t_from, None)
         return np.empty(0), np.empty((0, IMU_FIELDS), dtype=np.float32)
 
     def imu_latest(self) -> np.ndarray | None:
         with self.lock:
-            for dev in self.devices.values():
-                if dev.info.kind == "imu" and dev.imu_latest is not None:
-                    return np.array(dev.imu_latest, dtype=np.float32)
+            dev = self._selected_imu()
+            if dev is not None and dev.imu_latest is not None:
+                return np.array(dev.imu_latest, dtype=np.float32)
         return None
 
     def imu_attitude(self) -> tuple[float, float, float] | None:
         """最新 roll/pitch/yaw（deg）。元组不可变，可跨线程直接交给 UI。"""
         with self.lock:
-            for dev in self.devices.values():
-                if dev.info.kind == "imu" and dev.imu_attitude is not None:
-                    return dev.imu_attitude
+            dev = self._selected_imu()
+            if dev is not None and dev.imu_attitude is not None:
+                return dev.imu_attitude
         return None
 
     def metrics(self, span: float, offset: float = 0.0) -> dict[int, object]:

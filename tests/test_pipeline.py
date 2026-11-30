@@ -88,6 +88,22 @@ def test_windows_and_metrics(sim_file):
     assert np.allclose(latest[:3], samples[-1][:3])
 
 
+def test_imu_mac_selects_data_source(sim_file):
+    cfg = load_config(None)
+    acq = Acquisition(ReplaySource(sim_file, pace=False), cfg)
+    acq.source.open()
+    drain(acq)
+    assert acq.imu_latest() is not None
+
+    acq.set_imu_mac("imu@ffffffffffff")
+    assert acq.imu_latest() is None
+    assert acq.imu_window(1.0)[1].size == 0
+
+    acq.set_imu_mac("imu@7cdfa1123490")
+    assert acq.imu_latest() is not None
+    assert acq.imu_window(1.0)[1].size > 0
+
+
 def test_seq_gap_is_reported_as_lost_frames(sim_file, tmp_path):
     text = (
         "1/9 semg 7C:DF:A1:A4:CF:01 seq=100 cnt=40 drop=0 " + " ".join(["7"] * 40) + "\n"

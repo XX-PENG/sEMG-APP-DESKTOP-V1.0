@@ -169,8 +169,8 @@ def test_mac_fields_have_readable_widths(qapp, cfg):
     from semg_desktop.ui.ota_view import OtaView
 
     mapping = ChannelMappingView(cfg)
+    mapping.set_mapping({"semg@7cdfa1a4cf01": 0}, "imu@7cdfa1123490")
     mac = "7C:DF:A1:A4:CF:01"
-    mapping.set_mapping({"semg@7cdfa1a4cf01": 0})
     mapping.resize(1100, 700)
     mapping.show()
     qapp.processEvents()
@@ -178,6 +178,9 @@ def test_mac_fields_have_readable_widths(qapp, cfg):
     assert editor.minimumSize().width() >= 220
     assert editor.height() >= 32
     assert mapping.tbl.rowHeight(0) >= 44
+    assert mapping.tbl.rowCount() == cfg.semg.channel_count + 1
+    assert mapping.imu_editor.text() == "7C:DF:A1:12:34:90"
+    assert mapping.imu_editor.height() >= 32
     assert QFontMetrics(editor.font()).horizontalAdvance(mac) <= editor.width() - 24
     mapping.close()
 
@@ -242,6 +245,21 @@ def test_channel_mapping_edits_apply_live_and_persist(qapp, tmp_path, monkeypatc
     saved = json.loads(cfg_file.read_text(encoding="utf-8"))["channel_map"]
     assert saved["semg@" + second.replace(":", "").lower()] == 0
     assert len(saved) == 8
+    assert json.loads(cfg_file.read_text(encoding="utf-8"))["imu_mac"] == "imu@7cdfa1123490"
+
+    replacement_imu = "7C:DF:A1:12:34:91"
+    win.channel_mapping.imu_editor.setText(replacement_imu)
+    win.channel_mapping.apply_mapping()
+    assert win.cfg.imu_mac == "imu@7cdfa1123491"
+    assert win.acq.imu_latest() is None
+    win.channel_mapping.imu_editor.setText("7C:DF:A1:12:34:90")
+    win.channel_mapping.apply_mapping()
+    assert win.acq.imu_latest() is not None
+
+    win.channel_mapping.imu_editor.setText(first)
+    with pytest.raises(ValueError, match="同一个 MAC"):
+        win.channel_mapping._draft()
+    win.channel_mapping.imu_editor.setText("7C:DF:A1:12:34:90")
 
     win.channel_mapping._editors[0].setText("not-a-mac")
     win.channel_mapping.apply_mapping()

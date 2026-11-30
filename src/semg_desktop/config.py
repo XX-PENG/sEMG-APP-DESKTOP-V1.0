@@ -85,6 +85,7 @@ class Config:
         default_factory=lambda: {"serial": 200_000, "tcp": 11_520}
     )
     channel_map: dict[str, int] = field(default_factory=dict)
+    imu_mac: str = ""
     # 肌肉贴点 → 采集通道：布局页俯视图拖拽交换后写回，判读数据跟着贴点走
     muscle_map: dict[str, int] = field(default_factory=dict)
     raw: dict[str, Any] = field(default_factory=dict)
@@ -119,6 +120,7 @@ def load_config(path: str | Path | None = None) -> Config:
             "tcp": int(link.get("tcp_capacity_bytes_per_second", 11_520)),
         },
         channel_map=dict(raw.get("channel_map", {})),
+        imu_mac=str(raw.get("imu_mac", "")),
         muscle_map={k: int(v) for k, v in raw.get("muscle_map", {}).items()},
         raw=raw,
     )
@@ -134,6 +136,13 @@ def save_channel_map(path: str | Path, channel_map: dict[str, int]) -> None:
     if path.is_file():
         data = json.loads(path.read_text(encoding="utf-8"))
     data["channel_map"] = dict(channel_map)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def save_imu_mac(path: str | Path, imu_mac: str) -> None:
+    path = Path(path)
+    data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    data["imu_mac"] = imu_mac
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
