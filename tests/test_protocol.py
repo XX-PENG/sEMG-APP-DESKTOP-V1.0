@@ -145,6 +145,15 @@ def test_ping_rtt_and_overflow_status_events():
     assert statuses[1].overflow == 3
 
 
+def test_bridge_reply_line_is_not_garbage():
+    parser, events, statuses = make_parser()
+    feed(parser, "#GATEWAY 1.1.0")
+    feed(parser, "#NAK")
+    assert [s.kind for s in statuses] == ["bridge", "bridge"]
+    assert parser.stats.garbage_lines == 0
+    assert parser.stats.status_lines == 2
+
+
 def test_arrival_time_is_interpolated_within_chunk():
     parser, events, _ = make_parser()
     blob = (SEMG_LINE + "\n") * 3

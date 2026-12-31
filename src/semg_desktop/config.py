@@ -82,7 +82,7 @@ class Config:
     analytics: AnalyticsConfig = field(default_factory=AnalyticsConfig)
     ota: OtaConfig = field(default_factory=OtaConfig)
     link_capacity: dict[str, int] = field(
-        default_factory=lambda: {"serial": 200_000, "tcp": 11_520}
+        default_factory=lambda: {"serial": 200_000, "tcp": 200_000}
     )
     channel_map: dict[str, int] = field(default_factory=dict)
     imu_mac: str = ""
@@ -117,7 +117,7 @@ def load_config(path: str | Path | None = None) -> Config:
         ota=_sub(OtaConfig, raw.get("ota", {})),
         link_capacity={
             "serial": int(link.get("serial_capacity_bytes_per_second", 200_000)),
-            "tcp": int(link.get("tcp_capacity_bytes_per_second", 11_520)),
+            "tcp": int(link.get("tcp_capacity_bytes_per_second", 200_000)),
         },
         channel_map=dict(raw.get("channel_map", {})),
         imu_mac=str(raw.get("imu_mac", "")),

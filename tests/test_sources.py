@@ -116,5 +116,6 @@ def test_tcp_source_streams_gateway_text(tmp_path):
     assert parser.stats.parse_errors == 0
 
 
-def test_tcp_source_capacity_is_uart1_bound():
-    assert TcpSource("127.0.0.1").capacity_bytes_per_second == 11_520
+def test_tcp_source_capacity_is_bridge_uart_bound():
+    # 桥接串口 2 M 8N1 -> 200 KB/s，够 8 路 sEMG + 1 路 IMU 的 130-160 KB/s 文本量
+    assert TcpSource("127.0.0.1").capacity_bytes_per_second == 200_000

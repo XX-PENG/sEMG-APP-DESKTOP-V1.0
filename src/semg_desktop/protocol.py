@@ -51,6 +51,8 @@ CONNECTED_RE = re.compile(
 DISCONNECTED_RE = re.compile(r"^Sensor disconnected:[ \t]*slot=(?P<slot>-?\d+)[ \t]+conn=(?P<conn>\d+)")
 OVERFLOW_RE = re.compile(r"^print queue overflow\(total\)=(?P<n>\d+)")
 PING_RE = re.compile(r"^ping_rtt conn=(?P<conn>-?\d+)[ \t]+us=(?P<us>-?\d+)")
+# 网关对下行命令的回应（#GATEWAY 1.1.0 / #NAK），经 WIFI 板镜像回来
+BRIDGE_RE = re.compile(r"^#[A-Za-z]")
 
 IMU_FIELD_COUNT = 9
 MAX_LINE_BYTES = 2048  # 网关 FRAME_LINE_MAX=1024，留一倍余量；超出即判定为失步
@@ -367,6 +369,10 @@ class GatewayParser:
         if m:
             self.stats.status_lines += 1
             self._emit_status(StatusEvent("ping_rtt", text, conn=int(m.group("conn")), rtt_us=int(m.group("us"))))
+            return
+        if BRIDGE_RE.match(text):
+            self.stats.status_lines += 1
+            self._emit_status(StatusEvent("bridge", text))
             return
         self.stats.garbage_lines += 1
         self._emit_status(StatusEvent("garbage", text))

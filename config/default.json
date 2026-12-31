@@ -63,7 +63,7 @@
   },
   "link": {
     "serial_capacity_bytes_per_second": 200000,
-    "tcp_capacity_bytes_per_second": 11520
+    "tcp_capacity_bytes_per_second": 200000
   },
   "channel_map": {
     "semg@dcb4d92202fa": 0,
@@ -73,6 +73,7 @@
     "semg@dcb4d9281246": 4,
     "semg@dcb4d9342e06": 5,
     "semg@dcb4d9351eca": 6,
-    "semg@dcb4d92202b6": 7
+    "semg@dcb4d92202b6": 7,
+    "semg@907069e13152": 8
   }
 }

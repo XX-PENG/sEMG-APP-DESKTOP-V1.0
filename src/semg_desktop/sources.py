@@ -101,15 +101,14 @@ class SerialSource(DataSource):
 class TcpSource(DataSource):
     """WIFI 网关（sEMG-WIFI-ESP32-V1.0）TCP:3333 透传。
 
-    注意其 UART1 是 115200 8N1，约 11.5 KB/s，而 8 路 sEMG + 1 路 IMU 的文本量约
-    130-160 KB/s，这条链路撑不住全量数据；capacity_bytes_per_second 按 UART1 报，
-    UI 会把它当硬上限显示。
+    桥接串口已提到 2 M 8N1（约 200 KB/s），够走 8 路 sEMG + 1 路 IMU 的
+    130-160 KB/s 文本量；capacity_bytes_per_second 按该波特率报。
     """
 
     name = "tcp"
 
     def __init__(self, host: str, port: int = 3333, connect_timeout: float = 3.0,
-                 capacity_bytes_per_second: int = 11_520) -> None:
+                 capacity_bytes_per_second: int = 200_000) -> None:
         self.host = host
         self.port = port
         self.connect_timeout = connect_timeout
