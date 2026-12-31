@@ -33,15 +33,20 @@ from PySide6.QtWidgets import (
 )
 
 from .. import ota
+from ..battery import LEVEL_CRIT, LEVEL_LOW, format_battery, level_from_mv
 from ..config import Config
 from .widgets import MacAddressTable
 
-COLUMNS = ["升级", "类型", "通道", "MAC", "复制", "当前版本", "固件", "状态"]
+(COL_CHECKS, COL_KIND, COL_LABEL, COL_MAC, COL_COPY, COL_VERSION,
+ COL_BATTERY, COL_FW, COL_STATE) = range(9)
+COLUMNS = ["升级", "类型", "通道", "MAC", "复制", "当前版本", "电量", "固件", "状态"]
 KIND_TITLES = {"semg": "EMG", "imu": "IMU"}
 BAD = QColor(255, 120, 120)
 WARN = QColor(255, 200, 110)
 GOOD = QColor(150, 220, 150)
 DIM = QColor(200, 200, 200)
+# 出门前一眼扫完版本 + 电量，所以只给需要处理的档位上色
+_BATTERY_COLOR = {LEVEL_LOW: WARN, LEVEL_CRIT: BAD}
 
 
 @dataclass
@@ -55,6 +60,7 @@ class OtaRow:
     source: str = ""
     firmware: str = ""                 # 逐行覆盖，空则用该类型的默认固件
     version: str = ""                  # 设备正在运行的固件版本（0xFFF2 读回），空=未知
+    battery_mv: int | None = None      # 网关帧里带回来的电芯电压，None=未上报
     state: str = "空闲"
     receiver: bool = False             # 此刻正广播接收固件（上次升级没做完）
     checked: bool = False
@@ -131,14 +137,14 @@ class OtaView(QWidget):
         self._by_index: dict[int, str] = {}
         self._desc_cache: dict[tuple, ota.AppDesc | None] = {}
 
-        self.tbl = MacAddressTable(3, 0, len(COLUMNS))
+        self.tbl = MacAddressTable(COL_MAC, 0, len(COLUMNS))
         self.tbl.setHorizontalHeaderLabels(COLUMNS)
         self.tbl.verticalHeader().setVisible(False)
         self.tbl.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
-        self.tbl.setColumnWidth(3, 180)
-        self.tbl.horizontalHeader().setSectionResizeMode(3, QHeaderView.Interactive)
-        self.tbl.horizontalHeader().setSectionResizeMode(4, QHeaderView.Fixed)
-        self.tbl.setColumnWidth(4, 72)
+        self.tbl.setColumnWidth(COL_MAC, 180)
+        self.tbl.horizontalHeader().setSectionResizeMode(COL_MAC, QHeaderView.Interactive)
+        self.tbl.horizontalHeader().setSectionResizeMode(COL_COPY, QHeaderView.Fixed)
+        self.tbl.setColumnWidth(COL_COPY, 72)
         self.tbl.horizontalHeader().setStretchLastSection(True)
         self.tbl.itemChanged.connect(self._on_item_changed)
 
@@ -281,12 +287,16 @@ class OtaView(QWidget):
             if row is None:
                 self.rows[key] = OtaRow(suffix=key, kind=node.kind, address=node.address,
                                        label=node.label, source="模拟" if self._simulated else "网关",
+                                       battery_mv=raw.get("battery_mv"),
                                        simulated=self._simulated)
                 changed = True
                 continue
             if row.kind != node.kind or row.address != node.address or row.label != node.label:
                 row.kind, row.address, row.label = node.kind, node.address, node.label
                 changed = True
+            if row.battery_mv != raw.get("battery_mv"):
+                row.battery_mv = raw.get("battery_mv")
+                self._battery_cell(row)
             if "网关" not in row.source and not self._simulated:
                 row.source = "+".join([s for s in (row.source, "网关") if s])
                 changed = True
@@ -374,14 +384,20 @@ class OtaView(QWidget):
             if row.receiver:
                 kind += " · 接收中"
             cells = [kind, row.label or "—", row.address or "未知",
-                     row.version or "—", self._firmware_text(row), row.state]
-            for c, text in zip((1, 2, 3, 5, 6, 7), cells):
+                     row.version or "—", format_battery(row.battery_mv),
+                     self._firmware_text(row), row.state]
+            for c, text in zip((COL_KIND, COL_LABEL, COL_MAC, COL_VERSION, COL_BATTERY,
+                                COL_FW, COL_STATE), cells):
                 item = QTableWidgetItem(text)
                 item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
                 item.setToolTip(text)
-                if c == 5 and not row.version:
+                if c == COL_VERSION and not row.version:
                     item.setForeground(DIM)
-                if c == 6:
+                if c == COL_BATTERY:
+                    color = _BATTERY_COLOR.get(level_from_mv(row.battery_mv))
+                    if color is not None:
+                        item.setForeground(color)
+                if c == COL_FW:
                     item.setForeground(GOOD if Path(self.firmware_for(row)).is_file() else BAD
                                        if self.firmware_for(row) else WARN)
                 self.tbl.setItem(i, c, item)
@@ -390,7 +406,7 @@ class OtaView(QWidget):
             copy_mac.setEnabled(bool(row.address))
             copy_mac.setToolTip("复制完整 MAC 地址" if row.address else "未知 MAC 地址")
             copy_mac.clicked.connect(lambda _=False, address=row.address or "": self._copy_mac(address))
-            self.tbl.setCellWidget(i, 4, copy_mac)
+            self.tbl.setCellWidget(i, COL_COPY, copy_mac)
         self.tbl.blockSignals(False)
         self._update_summary()
 
@@ -419,7 +435,7 @@ class OtaView(QWidget):
 
     def _on_item_changed(self, item: QTableWidgetItem) -> None:
         """勾选只存在表格里，重绘前必须写回行模型，否则新设备一出现就把选择吞掉。"""
-        if item.column() != 0:
+        if item.column() != COL_CHECKS:
             return
         row = self.rows.get(self._by_index.get(item.row(), ""))
         if row is not None:
@@ -428,7 +444,7 @@ class OtaView(QWidget):
     def _checked_rows(self) -> list[OtaRow]:
         out = []
         for key, i in self._index.items():
-            item = self.tbl.item(i, 0)
+            item = self.tbl.item(i, COL_CHECKS)
             if item is not None and item.checkState() == Qt.Checked:
                 out.append(self.rows[key])
         return out
@@ -651,10 +667,10 @@ class OtaView(QWidget):
         i = self._index.get(row.suffix)
         if i is None:
             return
-        item = self.tbl.item(i, 5)
+        item = self.tbl.item(i, COL_VERSION)
         if item is None:
             item = QTableWidgetItem()
-            self.tbl.setItem(i, 5, item)
+            self.tbl.setItem(i, COL_VERSION, item)
         item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
         item.setText(row.version or "—")
         item.setToolTip(row.version or "未知：节点空闲广播时点\"读取版本\"，或升级时自动读回")
@@ -663,14 +679,35 @@ class OtaView(QWidget):
         else:
             item.setForeground(DIM)
 
+    def _battery_cell(self, row: OtaRow) -> None:
+        i = self._index.get(row.suffix)
+        if i is None:
+            return
+        item = self.tbl.item(i, COL_BATTERY)
+        if item is None:
+            item = QTableWidgetItem()
+            self.tbl.setItem(i, COL_BATTERY, item)
+        item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+        item.setText(format_battery(row.battery_mv))
+        if row.battery_mv is None:
+            item.setToolTip("未上报电量：电池采样未完成，或节点是电量上线前的固件")
+            item.setForeground(DIM)
+            return
+        item.setToolTip(f"帧内 battery_mv = {row.battery_mv} mV，传感器每 5.08 s 重采一次")
+        color = _BATTERY_COLOR.get(level_from_mv(row.battery_mv))
+        if color is not None:
+            item.setForeground(color)
+        else:
+            item.setData(Qt.ForegroundRole, None)   # 清掉"未知"时染的灰色
+
     def _state_cell(self, row: OtaRow) -> None:
         i = self._index.get(row.suffix)
         if i is None:
             return
-        item = self.tbl.item(i, 7)
+        item = self.tbl.item(i, COL_STATE)
         if item is None:
             item = QTableWidgetItem()
-            self.tbl.setItem(i, 7, item)
+            self.tbl.setItem(i, COL_STATE, item)
         item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
         item.setText(row.state)
         color = GOOD if row.state.startswith("完成") else BAD if row.state.startswith("失败") else \

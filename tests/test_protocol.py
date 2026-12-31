@@ -170,3 +170,53 @@ def test_carriage_returns_tolerated():
 
 def test_stats_starts_empty():
     assert ParserStats().parse_errors == 0
+
+
+# ── 电量字段（帧头 V1）────────────────────────────────────────────────────────
+
+SEMG_LINE_V1 = (
+    "3/9 semg 7C:DF:A1:A4:CF:01 seq=1234 cnt=8 drop=0 bat=3812 101 -98 105 110 -108 100 96 99"
+)
+IMU_HEAD_V1 = "9/9 imu 7C:DF:A1:12:34:90 seq=57 cnt=2 drop=1 bat=3420"
+
+
+def test_v1_semg_battery_parsed_without_stealing_a_sample():
+    parser, events, _ = make_parser()
+    feed(parser, SEMG_LINE_V1)
+    ev = events[0]
+    assert ev.battery_mv == 3812
+    # bat= 若漏进 rest，这里会多出一个样本且首值变成 3812
+    assert ev.values.size == 8
+    assert list(ev.values[:2]) == [101.0, -98.0]
+
+
+def test_v0_line_has_no_battery():
+    parser, events, _ = make_parser()
+    feed(parser, SEMG_LINE)
+    assert events[0].battery_mv is None
+
+
+def test_battery_zero_means_not_measured_yet():
+    parser, events, _ = make_parser()
+    feed(parser, "1/1 semg 7C:DF:A1:A4:CF:01 seq=1 cnt=3 drop=0 bat=0 5 6 7")
+    assert events[0].battery_mv is None
+    assert list(events[0].values) == [5.0, 6.0, 7.0]
+    assert parser.devices["semg@7cdfa1a4cf01"].battery_mv is None
+
+
+def test_battery_recorded_on_device_info():
+    parser, events, _ = make_parser()
+    feed(parser, SEMG_LINE_V1, t=4.5)
+    dev = parser.devices["semg@7cdfa1a4cf01"]
+    assert dev.battery_mv == 3812
+    assert dev.battery_t == pytest.approx(4.5)
+
+
+def test_imu_v1_head_battery_reaches_frame():
+    parser, events, _ = make_parser()
+    for line in (IMU_HEAD_V1, IMU_ROW1, IMU_ROW2):
+        feed(parser, line)
+    ev = events[0]
+    assert ev.battery_mv == 3420
+    assert ev.samples.shape == (2, 9)
+    assert parser.devices["imu@7cdfa1123490"].battery_mv == 3420

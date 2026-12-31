@@ -10,9 +10,9 @@
 协议事实（已对照网关源码核实）：
 
     sEMG 帧（1 行）
-        3/9 semg 7C:DF:A1:A4:CF:FF seq=1234 cnt=40 drop=0 12 -3 145 ...
+        3/9 semg 7C:DF:A1:A4:CF:FF seq=1234 cnt=40 drop=0 bat=3800 12 -3 145 ...
     IMU 帧（1 + cnt 行）
-        9/9 imu 7C:DF:A1:12:34:56 seq=77 cnt=2 drop=2
+        9/9 imu 7C:DF:A1:12:34:56 seq=77 cnt=2 drop=2 bat=3800
         0.012 -0.004 0.998 1.200 -0.300 0.000 123 -45 68
         ...
     状态行（可能带 ESP_LOG 前缀与 ANSI 颜色）
@@ -20,6 +20,10 @@
         I (1234) GW: Sensor disconnected: slot=2 conn=3
         W (1234) GW: print queue overflow(total)=17
         ping_rtt conn=3 us=45120
+
+bat= 是可选字段：电量上线前的固件不发，解析为 None。bat=0 表示传感器尚未
+完成首次电池采样，同样解析为 None。bat 必须落在样本序列之前，否则会被
+当成第一个 sEMG 样本值。
 
 数据行里的 MAC 为完整 6 字节，与 connected 行直接对照，解析器以它作为设备键。
 """
@@ -35,7 +39,8 @@ import numpy as np
 HEADER_RE = re.compile(
     r"^(?P<slot>\d+)/(?P<active>\d+)[ \t]+(?P<kind>semg|imu)[ \t]+"
     r"(?P<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})"
-    r"[ \t]+seq=(?P<seq>\d+)[ \t]+cnt=(?P<cnt>\d+)[ \t]+drop=(?P<drop>\d+)(?P<rest>.*)$"
+    r"[ \t]+seq=(?P<seq>\d+)[ \t]+cnt=(?P<cnt>\d+)[ \t]+drop=(?P<drop>\d+)"
+    r"(?:[ \t]+bat=(?P<bat>\d+))?(?P<rest>.*)$"
 )
 LOG_PREFIX_RE = re.compile(r"^[EWIDV][ \t]+\(\s*\d+\s*\)[ \t]+[^\s:]{1,32}:[ \t]*")
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -56,6 +61,15 @@ EventCallback = Callable[["FrameEvent"], None]
 StatusCallback = Callable[["StatusEvent"], None]
 
 
+def battery_mv_from_match(m: re.Match[str]) -> int | None:
+    """bat= 缺失是旧固件，bat=0 是首次电池采样未完成，两者都按无数据处理。"""
+    raw = m.group("bat")
+    if raw is None:
+        return None
+    mv = int(raw)
+    return mv if mv > 0 else None
+
+
 @dataclass
 class SemgFrame:
     kind: str
@@ -67,6 +81,7 @@ class SemgFrame:
     drop: int
     values: np.ndarray  # float32, int16 原始 ADC 定点值
     t_arrival: float
+    battery_mv: int | None = None
 
 
 @dataclass
@@ -81,6 +96,7 @@ class ImuFrame:
     samples: np.ndarray  # float32 (n, 9) -> ax ay az gx gy gz mx my mz，前 6 项已换算为 g / dps
     t_arrival: float
     truncated: bool = False
+    battery_mv: int | None = None
 
 
 FrameEvent = SemgFrame | ImuFrame
@@ -112,6 +128,8 @@ class DeviceInfo:
     drop_total: int = 0
     last_seq: int | None = None
     last_t: float | None = None
+    battery_mv: int | None = None
+    battery_t: float | None = None
 
     @staticmethod
     def make_key(kind: str, mac: str) -> str:
@@ -161,7 +179,7 @@ class GatewayParser:
         self.stats = ParserStats()
         self.devices: dict[str, DeviceInfo] = {}
         self._buf = bytearray()
-        self._pending: tuple[str, str, int, int, int, int, int, float] | None = None
+        self._pending: tuple[str, str, int, int, int, int, int, int | None, float] | None = None
         self._pending_rows: list[list[float]] = []
 
     # ── 公共入口 ────────────────────────────────────────────────────────────
@@ -228,7 +246,11 @@ class GatewayParser:
         seq = int(m.group("seq"))
         cnt = int(m.group("cnt"))
         drop = int(m.group("drop"))
+        battery_mv = battery_mv_from_match(m)
         dev = self._device(kind, mac, slot, active, t)
+        if battery_mv is not None:
+            dev.battery_mv = battery_mv
+            dev.battery_t = t
 
         if kind == "semg":
             tokens = m.group("rest").split()
@@ -258,11 +280,11 @@ class GatewayParser:
             self.on_event(
                 SemgFrame(
                     kind="semg", mac=mac, slot=slot, active=active, seq=seq,
-                    cnt=cnt, drop=drop, values=values, t_arrival=t,
+                    cnt=cnt, drop=drop, values=values, t_arrival=t, battery_mv=battery_mv,
                 )
             )
         else:
-            self._pending = (kind, mac, slot, active, seq, cnt, drop, t)
+            self._pending = (kind, mac, slot, active, seq, cnt, drop, battery_mv, t)
             self._pending_rows = []
 
     def _maybe_imu_sample(self, text: str, t: float) -> bool:
@@ -279,7 +301,7 @@ class GatewayParser:
             return True  # 已识别为数据行，只是丢弃该样本
         self.stats.imu_sample_lines += 1
         self._pending_rows.append(row)
-        _, _, _, _, _, cnt, _, _ = self._pending
+        _, _, _, _, _, cnt, _, _, _ = self._pending
         if len(self._pending_rows) >= cnt:
             self._flush_pending(truncated=False, t=t)
         return True
@@ -287,7 +309,7 @@ class GatewayParser:
     def _flush_pending(self, truncated: bool, t: float) -> None:
         if self._pending is None:
             return
-        kind, mac, slot, active, seq, cnt, drop, t_frame = self._pending
+        kind, mac, slot, active, seq, cnt, drop, battery_mv, t_frame = self._pending
         rows = self._pending_rows
         self._reset_pending()
         if not rows:
@@ -310,6 +332,7 @@ class GatewayParser:
             ImuFrame(
                 kind="imu", mac=mac, slot=slot, active=active, seq=seq, cnt=cnt,
                 drop=drop, samples=samples, t_arrival=t_frame, truncated=truncated,
+                battery_mv=battery_mv,
             )
         )
 

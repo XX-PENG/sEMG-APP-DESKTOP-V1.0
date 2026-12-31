@@ -16,6 +16,7 @@ import numpy as np
 
 from .ahrs import AttitudeTracker
 from .analytics import EnvelopeEstimator, channel_metrics
+from .battery import level_from_mv, percent_from_mv
 from .clock import DeviceClock
 from .config import Config
 from .protocol import (
@@ -214,6 +215,9 @@ class Acquisition:
         dev.drop_total += ev.drop
         dev.last_status_t = time.monotonic()
         dev.stale = False
+        if ev.battery_mv is not None:
+            dev.info.battery_mv = ev.battery_mv
+            dev.info.battery_t = dev.last_status_t
         if dev.last_seq is not None:
             delta = (ev.seq - dev.last_seq) & _UINT16_MASK
             if delta > self.cfg.protocol.max_frame_gap:
@@ -431,6 +435,10 @@ class Acquisition:
                         "index": dev.index,
                         "online": dev.info.online and (age is None or age < 2.0),
                         "age": age,
+                        "battery_mv": dev.info.battery_mv,
+                        "battery_pct": percent_from_mv(dev.info.battery_mv),
+                        "battery_level": level_from_mv(dev.info.battery_mv),
+                        "battery_age": (t_now_mono - dev.info.battery_t) if dev.info.battery_t else None,
                         "frames": dev.frames,
                         "samples": dev.samples,
                         "last_seq": dev.last_seq,

@@ -231,6 +231,9 @@ class SimulateSource(DataSource):
 
     name = "simulate"
 
+    # 与固件 BATTERY_SENSE_PERIOD_MS + 建立/采样窗口 对齐，两轮之间重复上一个值
+    BATTERY_PERIOD_S = 5.08
+
     def __init__(self, semg_channels: int = 8, frame_period: float = 0.02,
                  semg_rate: float = 2000.0, imu_rate: float = 200.0, jitter: float = 0.006,
                  loss_prob: float = 0.002) -> None:
@@ -250,9 +253,18 @@ class SimulateSource(DataSource):
         self._phase_imu = 0.0
         self._active = semg_channels + 1
         self._pending = bytearray()
+        self._battery_mv = [0] * (semg_channels + 1)
+        self._battery_base: list[float] | None = None
+        self._battery_round = 0
+        self._battery_frames = max(1, int(round(self.BATTERY_PERIOD_S / frame_period)))
+        self._battery_left = 0
 
     def open(self) -> None:
         self._t_next = time.monotonic()
+        self._battery_mv = [0] * (self.semg_channels + 1)
+        self._battery_base = None
+        self._battery_round = 0
+        self._battery_left = 1
         lines = [
             f"I ({i * 120 + 40}) GW: Sensor connected: slot={i} conn={i} type=sEMG mac={DEFAULT_SEMG_MACS[i]}"
             for i in range(self.semg_channels)
@@ -290,6 +302,24 @@ class SimulateSource(DataSource):
         # 设备侧节拍是准的，抖动来自传输与打印队列，所以只加在到达时刻上，让 PLL 去跟
         self._t_last = time.monotonic() + self._rng.uniform(0.0, self.jitter)
 
+    def _battery_tick(self) -> None:
+        """按固件节拍刷新电量，其余帧重复上一次值——和真实设备的 5.08 s 采样一致。"""
+        self._battery_left -= 1
+        if self._battery_left > 0:
+            return
+        self._battery_left = self._battery_frames
+        self._battery_round += 1
+        if self._battery_base is None:
+            n = len(self._battery_mv)
+            self._battery_base = [float(4180 - 85 * i) for i in range(n)]
+            self._battery_base[-1] = 3420.0   # IMU 压在低电量档，用来验证告警配色
+        for i, base in enumerate(self._battery_base):
+            base = max(3050.0, base - float(self._rng.uniform(1.0, 4.0)))
+            self._battery_base[i] = base
+            self._battery_mv[i] = int(base)
+        if self._battery_round <= 2:
+            self._battery_mv[0] = 0           # 上电头两轮未测得，验证显示「—」而不是 0%
+
     def _render_frame(self) -> bytes:
         seq = self._seq & 0xFFFF
         self._seq += 1
@@ -297,16 +327,18 @@ class SimulateSource(DataSource):
         if self._rng.random() < self.loss_prob:
             seq = (seq + int(self._rng.integers(2, 5))) & 0xFFFF
             drop = int(self._rng.integers(1, 60))
+        self._battery_tick()
         out: list[str] = []
         for ch in range(self.semg_channels):
             values = " ".join(str(int(v)) for v in self._semg_samples(ch))
             out.append(
                 f"{ch + 1}/{self._active} semg {DEFAULT_SEMG_MACS[ch]} seq={seq} "
-                f"cnt={self.samples_per_frame} drop={drop} {values}"
+                f"cnt={self.samples_per_frame} drop={drop} bat={self._battery_mv[ch]} {values}"
             )
         n = self.imu_samples_per_frame
         out.append(
-            f"{self.semg_channels + 1}/{self._active} imu {DEFAULT_IMU_MAC} seq={seq} cnt={n} drop={drop}"
+            f"{self.semg_channels + 1}/{self._active} imu {DEFAULT_IMU_MAC} seq={seq} cnt={n} "
+            f"drop={drop} bat={self._battery_mv[self.semg_channels]}"
         )
         out.extend("%.3f %.3f %.3f %.3f %.3f %.3f %d %d %d" % tuple(r) for r in self._imu_samples(n))
         return ("\n".join(out) + "\n").encode()

@@ -32,6 +32,7 @@ from ..guard.model import (
     muscle_by_id,
     set_muscle_assignment,
 )
+from ..battery import LEVEL_CRIT, LEVEL_HIGH, LEVEL_LOW, format_battery
 from . import theme as T
 from .widgets import MacAddressTable, _leg_paths, card
 from .analysis_view import AnalysisView
@@ -39,7 +40,13 @@ from .emg_view import EmgView
 from .imu_view import ImuView
 from .status_panel import StatusPanel
 
-MAP_COLS = ["通道", "肌肉", "设备 MAC", "状态", "速率", "帧数", "丢帧"]
+MAP_COLS = ["通道", "肌肉", "设备 MAC", "状态", "电量", "速率", "帧数", "丢帧"]
+
+_BATTERY_COLOR = {
+    LEVEL_HIGH: T.C["safe"],
+    LEVEL_LOW: T.C["warn"],
+    LEVEL_CRIT: T.C["danger"],
+}
 
 _TOP_RX, _TOP_RY = 56.0, 42.0     # 大腿横断面设计半径
 # 解剖槽位（横断面设计坐标，前侧朝上；x 以外侧为正，乘 side 系数镜像）：
@@ -255,8 +262,20 @@ class SensorMap(QWidget):
         self._paint_info(p, lay)
         p.end()
 
+    @staticmethod
+    def _battery_alert(row) -> str | None:
+        """断面图只在低电量时加描边，正常电量不加圈，免得横断面变花。"""
+        if not row or not row["online"]:
+            return None
+        level = row.get("battery_level")
+        if level == LEVEL_LOW:
+            return "warn"
+        if level == LEVEL_CRIT:
+            return "danger"
+        return None
+
     def _draw_dot(self, p, x: float, y: float, s: float, col: QColor, text: str,
-                  active: bool) -> None:
+                  active: bool, alert: str | None = None) -> None:
         r = min((10.5 if active else 9.0) * s, 13.0)
         if active:
             halo = QColor(col)
@@ -264,6 +283,10 @@ class SensorMap(QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(halo)
             p.drawEllipse(QPointF(x, y), r + 4, r + 4)
+        if alert:
+            p.setPen(QPen(QColor(T.C[alert]), 1.6))
+            p.setBrush(Qt.NoBrush)
+            p.drawEllipse(QPointF(x, y), r + 3.4, r + 3.4)
         p.setPen(QPen(col, 2))
         p.setBrush(QColor(5, 12, 17, 230))
         p.drawEllipse(QPointF(x, y), r, r)
@@ -271,7 +294,11 @@ class SensorMap(QWidget):
         p.setPen(col)
         p.drawText(QRectF(x - r, y - r, 2 * r, 2 * r), Qt.AlignCenter, text)
 
-    def _draw_imu(self, p, x: float, y: float, s: float, ok: bool, active: bool) -> None:
+    def _imu_alert(self) -> str | None:
+        return self._battery_alert(next((r for r in self.rows if r["kind"] == "imu"), None))
+
+    def _draw_imu(self, p, x: float, y: float, s: float, ok: bool, active: bool,
+                  alert: str | None = None) -> None:
         col = QColor(T.C["turf"] if ok else T.C["danger"])
         rw, rh = min((14.0 if active else 13.0) * s, 18.0), min((9.0 if active else 8.0) * s, 11.0)
         if active:
@@ -280,6 +307,10 @@ class SensorMap(QWidget):
             p.setPen(Qt.NoPen)
             p.setBrush(halo)
             p.drawRoundedRect(QRectF(x - rw - 3, y - rh - 3, 2 * (rw + 3), 2 * (rh + 3)), 7, 7)
+        if alert:
+            p.setPen(QPen(QColor(T.C[alert]), 1.6))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(QRectF(x - rw - 2.6, y - rh - 2.6, 2 * (rw + 2.6), 2 * (rh + 2.6)), 6, 6)
         p.setPen(QPen(col, 2))
         p.setBrush(QColor(5, 12, 17, 230))
         p.drawRoundedRect(QRectF(x - rw, y - rh, 2 * rw, 2 * rh), 4, 4)
@@ -313,7 +344,8 @@ class SensorMap(QWidget):
                 row = online.get(ch)
                 is_online = bool(row and row["online"])
                 col = QColor(m.color if is_online else T.C["danger"])
-                self._draw_dot(p, px, py, s, col, str(ch + 1), self._hover == ("post", m.id))
+                self._draw_dot(p, px, py, s, col, str(ch + 1), self._hover == ("post", m.id),
+                               self._battery_alert(row))
                 p.setFont(T.font(max(7, int(8 * s)), QFont.DemiBold))
                 p.setPen(QColor(m.color if is_online else T.C["dim"]))
                 ly = py - 21 * s if g in ("bf", "st") else py + 11 * s
@@ -321,7 +353,7 @@ class SensorMap(QWidget):
 
             if self.th.worn_side == side:
                 x, y = _posterior_xy_imu(side)
-                self._draw_imu(p, cx + x * s, top + y * s, s, imu_ok, False)
+                self._draw_imu(p, cx + x * s, top + y * s, s, imu_ok, False, self._imu_alert())
             p.setFont(T.font(11, QFont.DemiBold))
             p.setPen(QColor(T.C["muted"]))
             p.drawText(QRectF(cx - 30 * s, h - 42, 60 * s, 16), Qt.AlignCenter,
@@ -417,11 +449,13 @@ class SensorMap(QWidget):
                 p.drawEllipse(pos, r, r)
                 continue
             active = self._hover == ("emg", m.id)
-            self._draw_dot(p, pos.x(), pos.y(), s, col, str(ch + 1), active)
+            self._draw_dot(p, pos.x(), pos.y(), s, col, str(ch + 1), active,
+                           self._battery_alert(row))
 
         if self.th.worn_side == side and not (self._drag and self._drag[0] == "imu"):
             pos = self._imu_pos(side, lay)
-            self._draw_imu(p, pos.x(), pos.y(), s, imu_ok, self._hover == ("imu", side))
+            self._draw_imu(p, pos.x(), pos.y(), s, imu_ok, self._hover == ("imu", side),
+                           self._imu_alert())
 
         p.setFont(T.font(8))
         p.setPen(QColor(T.C["dim"]))
@@ -436,13 +470,14 @@ class SensorMap(QWidget):
         s = lay["s2"]
         if kind == "imu":
             imu_row = next((r for r in self.rows if r["kind"] == "imu"), None)
-            self._draw_imu(p, pos.x(), pos.y(), s, bool(imu_row and imu_row["online"]), True)
+            self._draw_imu(p, pos.x(), pos.y(), s, bool(imu_row and imu_row["online"]), True,
+                           self._battery_alert(imu_row))
         else:
             m = muscle_by_id(key)
             ch = channel_of(key)
             row = online.get(ch)
             col = QColor(m.color if row and row["online"] else T.C["danger"])
-            self._draw_dot(p, pos.x(), pos.y(), s, col, str(ch + 1), True)
+            self._draw_dot(p, pos.x(), pos.y(), s, col, str(ch + 1), True, self._battery_alert(row))
 
     def _paint_info(self, p, lay) -> None:
         w, h = lay["w"], lay["h"]
@@ -605,6 +640,7 @@ class DevicesView(QWidget):
             vals = [f"CH{row['index'] + 1}" if row["index"] is not None else "未映射",
                     m.full_label if m else "—", row["mac"],
                     "在线" if row["online"] else "离线",
+                    format_battery(row["battery_mv"]),
                     f"{row['rate']:,.0f}/s", f"{row['frames']:,}", f"{row['seq_gaps']:,}"]
             for c, text in enumerate(vals):
                 item = QTableWidgetItem(text)
@@ -612,6 +648,10 @@ class DevicesView(QWidget):
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if c == 3:
                     item.setForeground(QColor(T.C["safe"] if row["online"] else T.C["danger"]))
+                if c == 4:
+                    # 离线时置灰保留最后读数，场边还能据此判断该换哪块电池
+                    color = _BATTERY_COLOR.get(row["battery_level"]) if row["online"] else None
+                    item.setForeground(QColor(color or T.C["dim"]))
                 if c == 1 and m:
                     item.setForeground(QColor(m.color))
                 self.tbl.setItem(r_i, c, item)

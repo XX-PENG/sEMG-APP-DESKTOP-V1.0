@@ -1026,9 +1026,10 @@ def test_ota_view_threaded_scan_and_upgrade(qapp, cfg, tmp_path, monkeypatch):
     view.start_upgrade()
     _drain(qapp, view)
     assert view.rows["A4:CF:01"].state == "完成"
-    assert view.tbl.item(view._index["A4:CF:01"], 7).text() == "完成"
+    assert view.tbl.item(view._index["A4:CF:01"], ota_view.COL_STATE).text() == "完成"
     assert view.rows["A4:CF:01"].version == "1.0.1"
-    assert view.tbl.item(view._index["A4:CF:01"], 5).text() == "1.0.1"
+    assert view.tbl.item(view._index["A4:CF:01"], ota_view.COL_VERSION).text() == "1.0.1"
+    assert view.tbl.item(view._index["A4:CF:01"], ota_view.COL_BATTERY).text() == "—"
     assert view.bar.value() == 50  # 1024/2048
     view.close()
     _KEEP.append(view)

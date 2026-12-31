@@ -22,14 +22,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..battery import LEVEL_CRIT, LEVEL_HIGH, LEVEL_LOW, format_battery
 from . import theme as T
 from .widgets import MacAddressTable
 
-DEVICE_COLUMNS = ["通道", "MAC", "类型", "槽位", "状态", "帧", "样本", "实测速率", "最后seq",
+DEVICE_COLUMNS = ["通道", "MAC", "类型", "槽位", "状态", "电量", "帧", "样本", "实测速率", "最后seq",
                   "drop", "丢帧缺口", "节点重启", "重锚", "缓冲样本", "距今ms"]
 BAD = T.color("danger")
 WARN = T.color("warn")
 GOOD = T.color("safe")
+# OK 档不着色，避免整列黄绿把真正的低电量埋掉
+_BATTERY_COLOR = {LEVEL_HIGH: GOOD, LEVEL_LOW: WARN, LEVEL_CRIT: BAD}
 
 
 class StatusPanel(QWidget):
@@ -160,6 +163,7 @@ class StatusPanel(QWidget):
                 row["kind"],
                 str((row["slot"] - 1) if row["slot"] is not None else "—"),
                 "在线" if row["online"] else "离线",
+                format_battery(row["battery_mv"]),
                 f"{row['frames']:,}",
                 f"{row['samples']:,}",
                 f"{row['rate']:,.0f}/s",
@@ -176,7 +180,11 @@ class StatusPanel(QWidget):
                 item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 if c == 4:
                     item.setForeground(GOOD if row["online"] else BAD)
-                if c in (9, 10, 11, 12) and (row["seq_gaps"] + row["restarts"] + row["drop_total"]
+                if c == 5:
+                    # 离线置灰保留最后读数；在线时按档位上色，与固件红灯阈值同一套数值
+                    color = _BATTERY_COLOR.get(row["battery_level"]) if row["online"] else None
+                    item.setForeground(color if color is not None else T.color("dim"))
+                if c in (10, 11, 12, 13) and (row["seq_gaps"] + row["restarts"] + row["drop_total"]
                                              + row["resyncs"]) > 0:
                     item.setForeground(WARN if row["online"] else BAD)
                 self.tbl.setItem(r_i, c, item)
@@ -204,6 +212,12 @@ class StatusPanel(QWidget):
         if restarts:
             notes.append(f"节点重启 {restarts} 次：seq 大幅跳变在 uint16 回绕下会被当成上千帧缺口，"
                          "这里按重启计、不计入丢帧。要查的是掉电、看门狗还是 BLE 断连后重新初始化。")
+        low = [r for r in rows if r["online"] and r["battery_level"] in (LEVEL_LOW, LEVEL_CRIT)]
+        if low:
+            worst = min(low, key=lambda r: r["battery_mv"] or 0)
+            names = "、".join(f"{r['label']} {r['battery_mv']} mV" for r in low)
+            notes.append(f"低电量 {len(low)} 台（{names}）：3.7–3.85 V 是 LiPo 平台区，百分比钝，"
+                         f"换电顺序按 mV 排，最低 {worst['battery_mv']} mV 先换。")
         if not rows:
             notes.append("还没解析到任何设备帧。确认网关已连上传感器、串口参数与设备节点选择正确。")
         return "\n".join(f"• {n}" for n in notes) if notes else "• 未发现问题计数"
